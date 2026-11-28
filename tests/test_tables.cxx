@@ -11,8 +11,9 @@
 namespace {
 
 int AsciiCaseCmp(const char *a, const char *b) {
-    auto lower = [](unsigned char c) {
-        return (c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c;
+    auto lower = [](unsigned char c) -> unsigned char {
+        return static_cast<unsigned char>(
+            (c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c);
     };
     while (*a != '\0' && *b != '\0') {
         unsigned char ca = lower(static_cast<unsigned char>(*a));
