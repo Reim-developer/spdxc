@@ -60,6 +60,7 @@ if(SPDXC_BUILD_TESTS)
     add_executable(spdxc_tests
         tests/test_parse.cxx
         tests/test_policy.cxx
+        tests/test_simplify.cxx
         tests/test_tables.cxx
     )
     target_link_libraries(spdxc_tests PRIVATE spdxc GTest::gtest_main)
