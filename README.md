@@ -28,4 +28,5 @@ cmake --build build
 - Pluggable allocator, caller-owned memory, no dependencies
 - Fuzzed with libFuzzer (parse + simplify targets); see [docs/fuzzing.md](docs/fuzzing.md)
 
-See [docs/api.md](docs/api.md) for the API reference.
+See [docs/api.md](docs/api.md) for the API reference and
+[docs/stability.md](docs/stability.md) for the 1.x API stability guarantee.
