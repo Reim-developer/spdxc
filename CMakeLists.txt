@@ -64,6 +64,7 @@ if(SPDXC_BUILD_TESTS)
         tests/test_simplify.cxx
         tests/test_tables.cxx
         tests/test_metadata.cxx
+        tests/test_easy.cxx
     )
     target_link_libraries(spdxc_tests PRIVATE spdxc GTest::gtest_main)
     target_compile_definitions(spdxc_tests PRIVATE
