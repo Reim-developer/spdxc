@@ -1,6 +1,6 @@
 # spdxc API reference
 
-This document describes the public API of spdxc 0.1.0. All public
+This document describes the public API of spdxc 0.3.0. All public
 declarations live under `include/spdxc/`; `include/spdxc.h` includes them
 all. The library is C99, dependency-free, and holds no mutable global
 state.
@@ -22,9 +22,9 @@ state.
 
 ```c
 #define SPDXC_VERSION_MAJOR 0
-#define SPDXC_VERSION_MINOR 1
+#define SPDXC_VERSION_MINOR 3
 #define SPDXC_VERSION_PATCH 0
-#define SPDXC_VERSION_STRING "0.1.0"
+#define SPDXC_VERSION_STRING "0.3.0"
 const char *spdxc_license_list_version(void);
 ```
 
@@ -238,6 +238,55 @@ and 0 for no (including NULL input). The `*_id_at()` functions return
 NULL for an out-of-range index; ids are in canonical case, sorted
 case-insensitively.
 
+## Metadata
+
+```c
+typedef enum spdxc_fsf_status {
+    SPDXC_FSF_LIBRE = 0,
+    SPDXC_FSF_NOT_LIBRE = 1,
+    SPDXC_FSF_UNKNOWN = 2
+} spdxc_fsf_status;
+
+typedef struct spdxc_license_info {
+    const char *id;
+    const char *name;
+    int osi_approved;
+    spdxc_fsf_status fsf;
+    int deprecated;
+} spdxc_license_info;
+
+typedef struct spdxc_exception_info {
+    const char *id;
+    const char *name;
+    int deprecated;
+} spdxc_exception_info;
+
+int spdxc_get_license_info(const char *id, spdxc_license_info *out);
+int spdxc_get_exception_info(const char *id, spdxc_exception_info *out);
+```
+
+`spdxc_get_license_info()` fills `*out` with the metadata for a
+license id (matched case-insensitively, like the validator) and returns
+1; it returns 0 when the id is unknown, `id` is NULL, or `out` is NULL
+(in which case `*out` is untouched). The strings in `*out` are borrowed
+from the generated tables and valid forever. `spdxc_get_exception_info()`
+is the same for exception ids, but exceptions carry no OSI/FSF flags in
+the SPDX data, so only the name and the deprecated flag are exposed.
+
+FSF libre status is TRI-STATE, never a bool. The SPDX data carries
+`isFsfLibre` on only 147 of the 740 licenses (127 libre, 20 not libre).
+A missing field means FSF has not evaluated the license, NOT that it is
+not libre — so `SPDXC_FSF_UNKNOWN` is a distinct value. Every consumer
+must treat it as "no information": in particular a policy rule for
+FSF-libre licenses (`allow_fsf`) treats UNKNOWN as not matching, and a
+deny rule for FSF-libre licenses (`deny_fsf`) does not match UNKNOWN
+either. OSI approval is a plain bool: all 740 licenses carry
+`isOsiApproved` (154 approved).
+
+The metadata comes from the same generated tables as the id lookups
+(`tools/gen_tables.py` emits name, OSI flag and FSF status into
+`src/tables.c`); no allocation happens and no allocator is involved.
+
 ## Policy evaluation
 
 ```c
@@ -245,6 +294,10 @@ typedef struct spdxc_policy {
     const char *const *allow;
     const char *const *deny;
     int allow_licenseref;
+    int allow_osi;
+    int allow_fsf;
+    int deny_osi;
+    int deny_fsf;
 } spdxc_policy;
 
 int spdxc_policy_eval(const spdxc_expr *expr, const spdxc_policy *policy);
@@ -258,6 +311,17 @@ case-insensitively against canonical ids. Either may be NULL: `allow ==
 NULL` means "allow all" (only deny applies); `deny == NULL` means "deny
 none". `allow_licenseref` nonzero means LicenseRef nodes satisfy the
 policy; zero (the default) means they do not.
+
+The property predicates restrict by license metadata instead of by id
+(see [Metadata](#metadata)): `allow_osi` nonzero means a `LICENSE`
+node must be OSI-approved to satisfy the allow side; `allow_fsf`
+nonzero means it must be FSF-libre (FSF-UNKNOWN does NOT match);
+`deny_osi` nonzero means OSI-approved nodes are denied; `deny_fsf`
+nonzero means FSF-libre nodes are denied. The allow-side predicates
+AND with the allowlist (all must hold); the deny-side predicates OR
+with the denylist (any match denies); deny wins over allow. The
+predicates apply to `LICENSE` nodes only; LicenseRef nodes carry no
+metadata and are governed solely by `allow_licenseref`.
 
 Semantics:
 
