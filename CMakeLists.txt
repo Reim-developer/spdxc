@@ -63,6 +63,7 @@ if(SPDXC_BUILD_TESTS)
         tests/test_policy.cxx
         tests/test_simplify.cxx
         tests/test_tables.cxx
+        tests/test_metadata.cxx
     )
     target_link_libraries(spdxc_tests PRIVATE spdxc GTest::gtest_main)
     target_compile_definitions(spdxc_tests PRIVATE
@@ -78,6 +79,28 @@ if(SPDXC_BUILD_TESTS)
 
     include(GoogleTest)
     gtest_discover_tests(spdxc_tests)
+
+    # spdxc-check output: metadata lines and property-policy flags.
+    add_test(NAME check_metadata_output
+        COMMAND spdxc-check "MIT OR JSON AND GPL-2.0")
+    set_tests_properties(check_metadata_output PROPERTIES
+        PASS_REGULAR_EXPRESSION
+            "license: MIT - MIT License \\[OSI-approved\\] \\[FSF libre\\];license: JSON - JSON License \\[not OSI-approved\\] \\[FSF not libre\\];license: GPL-2.0 - GNU General Public License v2.0 only \\[OSI-approved\\] \\[FSF libre\\] \\[deprecated\\]")
+    add_test(NAME check_allow_osi_satisfies
+        COMMAND spdxc-check --allow-osi "MIT OR JSON")
+    set_tests_properties(check_allow_osi_satisfies PROPERTIES
+        PASS_REGULAR_EXPRESSION "policy: SATISFIES")
+    # FSF-UNKNOWN must not match an --allow-fsf rule: 0BSD is
+    # OSI-approved but FSF-unevaluated, so it violates (exit 3).
+    # NOTE: WILL_FAIL alone, no PASS_REGULAR_EXPRESSION — in this
+    # CMake version a matching required regex overrides the exit code
+    # for the pass decision, and WILL_FAIL then inverts that into a
+    # failure, so the exit code is the assertion here. The VIOLATES
+    # output text is covered by the API tests and the manual demo.
+    add_test(NAME check_allow_fsf_unknown_fails
+        COMMAND spdxc-check --allow-fsf 0BSD)
+    set_tests_properties(check_allow_fsf_unknown_fails PROPERTIES
+        WILL_FAIL TRUE)
 
     # Corpus replay: the same seeds the libFuzzer targets use, run as an
     # ordinary test on every platform. The file list is enumerated at

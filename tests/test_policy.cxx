@@ -13,6 +13,10 @@ struct PolicyBuilder {
     std::vector<const char *> allow;
     std::vector<const char *> deny;
     int allow_licenseref = 0;
+    int allow_osi = 0;
+    int allow_fsf = 0;
+    int deny_osi = 0;
+    int deny_fsf = 0;
     spdxc_policy built;
 
     const spdxc_policy *Build() {
@@ -22,6 +26,10 @@ struct PolicyBuilder {
         built.allow = allow.empty() ? NULL : allow.data();
         built.deny = deny.empty() ? NULL : deny.data();
         built.allow_licenseref = allow_licenseref;
+        built.allow_osi = allow_osi;
+        built.allow_fsf = allow_fsf;
+        built.deny_osi = deny_osi;
+        built.deny_fsf = deny_fsf;
         return &built;
     }
 };
@@ -195,6 +203,95 @@ TEST(PolicyTest, NullExpr) {
     EXPECT_EQ(spdxc_policy_violating_licenses(NULL, b.Build(), NULL, 0),
               0u);
     EXPECT_EQ(spdxc_policy_eval(NULL, NULL), 0);
+}
+
+TEST(PolicyTest, AllowOsi) {
+    PolicyBuilder b;
+    b.allow_osi = 1;
+    EXPECT_EQ(Eval("MIT", b.Build()), 1);
+    EXPECT_EQ(Eval("Apache-2.0", b.Build()), 1);
+    EXPECT_EQ(Eval("0BSD", b.Build()), 1);
+    /* Non-OSI licenses fail, even FSF-unevaluated ones. */
+    EXPECT_EQ(Eval("JSON", b.Build()), 0);
+    EXPECT_EQ(Eval("FSFULLRWD", b.Build()), 0);
+    /* AND/OR compose with the predicate. */
+    EXPECT_EQ(Eval("MIT OR JSON", b.Build()), 1);
+    EXPECT_EQ(Eval("MIT AND JSON", b.Build()), 0);
+    EXPECT_EQ(Eval("JSON OR CC-BY-NC-4.0", b.Build()), 0);
+    /* The allowlist still applies alongside the predicate. */
+    b.allow = { "MIT", NULL };
+    EXPECT_EQ(Eval("MIT", b.Build()), 1);
+    EXPECT_EQ(Eval("Apache-2.0", b.Build()), 0);
+    /* Deny still wins over the predicate. */
+    b.allow.clear();
+    b.deny = { "MIT", NULL };
+    EXPECT_EQ(Eval("MIT", b.Build()), 0);
+    EXPECT_EQ(Eval("Apache-2.0", b.Build()), 1);
+}
+
+TEST(PolicyTest, AllowFsf) {
+    PolicyBuilder b;
+    b.allow_fsf = 1;
+    EXPECT_EQ(Eval("MIT", b.Build()), 1);
+    EXPECT_EQ(Eval("GPL-3.0-only", b.Build()), 1);
+    /* FSF-UNKNOWN must NOT match: 0BSD is OSI-approved but FSF has
+     * not evaluated it, so it fails an FSF-libre rule. */
+    EXPECT_EQ(Eval("0BSD", b.Build()), 0);
+    EXPECT_EQ(Eval("FSFULLRWD", b.Build()), 0);
+    /* FSF-not-libre fails. */
+    EXPECT_EQ(Eval("JSON", b.Build()), 0);
+    EXPECT_EQ(Eval("CC-BY-NC-4.0", b.Build()), 0);
+    /* AND/OR compose with the predicate. */
+    EXPECT_EQ(Eval("MIT OR 0BSD", b.Build()), 1);
+    EXPECT_EQ(Eval("MIT AND 0BSD", b.Build()), 0);
+    /* WITH is decided by the license side; or-later by the base id. */
+    EXPECT_EQ(
+        Eval("GPL-2.0-only WITH Classpath-exception-2.0", b.Build()), 1);
+    EXPECT_EQ(Eval("GPL-2.0-only+", b.Build()), 1);
+}
+
+TEST(PolicyTest, DenyByProperty) {
+    PolicyBuilder b;
+    b.deny_osi = 1;
+    EXPECT_EQ(Eval("MIT", b.Build()), 0);
+    EXPECT_EQ(Eval("JSON", b.Build()), 1);
+    EXPECT_EQ(Eval("MIT OR JSON", b.Build()), 1);
+    b.deny_osi = 0;
+    b.deny_fsf = 1;
+    EXPECT_EQ(Eval("MIT", b.Build()), 0);
+    EXPECT_EQ(Eval("JSON", b.Build()), 1);
+    /* FSF-UNKNOWN is not denied by a deny-FSF rule. */
+    EXPECT_EQ(Eval("0BSD", b.Build()), 1);
+    /* Deny-by-property wins over an allowlist. */
+    b.allow = { "MIT", NULL };
+    EXPECT_EQ(Eval("MIT", b.Build()), 0);
+}
+
+TEST(PolicyTest, PropertyPredicatesIgnoreLicenseRef) {
+    PolicyBuilder b;
+    b.allow_osi = 1;
+    b.allow_fsf = 1;
+    /* A LicenseRef has no metadata; only the LicenseRef rule governs
+     * it, never the property predicates. */
+    EXPECT_EQ(Eval("LicenseRef-Proprietary", b.Build()), 0);
+    b.allow_licenseref = 1;
+    EXPECT_EQ(Eval("LicenseRef-Proprietary", b.Build()), 1);
+    b.allow_licenseref = 0;
+    EXPECT_EQ(Eval("MIT OR LicenseRef-X", b.Build()), 1);
+}
+
+TEST(PolicyTest, ViolatingListWithPropertyRule) {
+    PolicyBuilder b;
+    b.allow_osi = 1;
+    std::vector<std::string> v =
+        Violating("MIT AND JSON AND Apache-2.0", b.Build());
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_EQ(v[0], "JSON");
+    b.allow_osi = 0;
+    b.allow_fsf = 1;
+    v = Violating("MIT AND 0BSD", b.Build());
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_EQ(v[0], "0BSD");
 }
 
 } /* namespace */
