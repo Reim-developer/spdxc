@@ -46,3 +46,28 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+
+  # Live fuzzing is Linux-only by design: Apple Clang ships no libFuzzer
+  # and MSVC has none. The corpus itself is replayed as an ordinary test
+  # on every platform (see corpus_replay_* above), so a crash found here
+  # is verified fixed everywhere. Each target runs 60 seconds; any crash
+  # or leak fails the job.
+  fuzz:
+    name: fuzz (ubuntu, clang, libFuzzer)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: |
+          export CC=clang CXX=clang++
+          cmake -S . -B build-fuzz -DCMAKE_BUILD_TYPE=Release -DSPDXC_FUZZING=ON
+
+      - name: Build
+        run: cmake --build build-fuzz --config Release
+
+      - name: Fuzz parse
+        run: ./build-fuzz/fuzz_parse fuzz/corpus/parse -max_total_time=60
+
+      - name: Fuzz simplify
+        run: ./build-fuzz/fuzz_simplify fuzz/corpus/simplify -max_total_time=60
