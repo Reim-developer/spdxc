@@ -21,6 +21,7 @@ cmake --build build
 - Validation with error positions: unknown license/exception ids, syntax errors
 - Diagnostics for deprecated license ids, deprecated exception ids, and the deprecated `+` suffix
 - Policy evaluation: allowlist/denylist, LicenseRef rule, AND/OR/WITH semantics
+- Boolean simplification and equivalence: minimal DNF, canonical form comparison
 - Generated license/exception tables from the official SPDX License List
 - Pluggable allocator, caller-owned memory, no dependencies
 

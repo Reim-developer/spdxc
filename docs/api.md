@@ -284,3 +284,79 @@ the policy, in first-seen order. `out` is filled with borrowed pointers
 It returns the total number of violating ids, which may exceed `cap`
 (call with `out == NULL` and `cap == 0` to count). It returns 0 when the
 expression satisfies the policy, and `(size_t)-1` on allocation failure.
+
+## Boolean simplification and equivalence
+
+SPDX has no NOT, so every expression is a monotone Boolean formula, and
+the minimal DNF of a monotone function is unique. Simplification
+converts the tree to DNF over atoms, normalises it, and rebuilds a new
+tree; equivalence simplifies both sides and compares their canonical
+forms.
+
+```c
+spdxc_expr *spdxc_expr_simplify(const spdxc_expr *expr,
+                                const spdxc_allocator *alloc);
+int spdxc_expr_equivalent(const spdxc_expr *a, const spdxc_expr *b);
+```
+
+`spdxc_expr_simplify()` returns a NEW expression owned by the caller
+(free with `spdxc_expr_free()`); the input is untouched. `alloc` may be
+NULL for the heap default. It returns NULL on allocation failure, on a
+NULL input, or on an invalid allocator.
+
+### Atoms
+
+A leaf is an atom, keyed by its kind and its canonical values:
+
+- a license id, with its `+` flag: `MIT` and `MIT+` are different atoms;
+- a LicenseRef, with its doc-ref and ref: `LicenseRef-X`,
+  `DocumentRef-doc:LicenseRef-X`;
+- a license or LicenseRef decorated with one exception: `MIT WITH
+  Classpath-exception-2.0`.
+
+Deprecated status is ignored: ids are already canonical at parse time,
+so `mit` and `MIT` are the same atom, and `GPL-2.0` stays `GPL-2.0` in
+the output. A `WITH` whose left operand is a compound expression
+distributes over it: `(MIT OR Apache-2.0) WITH Classpath-exception-2.0`
+simplifies to `Apache-2.0 WITH Classpath-exception-2.0 OR MIT WITH
+Classpath-exception-2.0`. A parenthesised WITH under another WITH chains
+the exceptions inner-first.
+
+### Laws
+
+Simplification applies, in effect: flattening of nested AND/OR
+(associativity); canonical child order (commutativity); dedupe of
+identical children (idempotence: `A OR A` -> `A`, `A AND A` -> `A`);
+absorption (`A OR (A AND B)` -> `A`, `A AND (A OR B)` -> `A`);
+distribution of AND over OR to reach DNF; and removal of any term
+subsumed by another term. The result is the unique minimal DNF, rendered
+in canonical form (sorted atoms within a term, sorted terms), so
+`simplify` is idempotent: simplifying a simplified expression changes
+nothing.
+
+### Equivalence
+
+`spdxc_expr_equivalent()` returns 1 when the two expressions denote
+the same Boolean function and 0 otherwise. It covers every law above,
+so `(MIT OR Apache-2.0) AND BSD-3-Clause` is equivalent to `(MIT AND
+BSD-3-Clause) OR (Apache-2.0 AND BSD-3-Clause)`, while `MIT OR
+Apache-2.0` is not equivalent to `MIT AND Apache-2.0`, `MIT` is not
+equivalent to `MIT+`, and `MIT` is not equivalent to `MIT WITH
+Classpath-exception-2.0`. A NULL argument returns 0, as does an
+allocation failure while simplifying.
+
+### Diagnostics
+
+Diagnostics are NOT carried to the simplified expression: it has no
+warnings attached. A deprecated id in the input stays a deprecated id
+in the output; it is simply not re-reported. Use the diagnostics of the
+parsed input.
+
+### Worst case
+
+Distribution is exponential in the worst case on pathological nesting
+(each AND of two n-term DNFs yields up to n^2 terms). Realistic SPDX
+expressions are tiny, and the parser already caps nesting depth at 64.
+There is no size cap in v0.2.0 beyond allocation failure, which returns
+NULL from `spdxc_expr_simplify` (and 0 from
+`spdxc_expr_equivalent`).
