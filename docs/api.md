@@ -1,0 +1,286 @@
+# spdxc API reference
+
+This document describes the public API of spdxc 0.1.0. All public
+declarations live under `include/spdxc/`; `include/spdxc.h` includes them
+all. The library is C99, dependency-free, and holds no mutable global
+state.
+
+## Conventions
+
+- All public names carry the `spdxc_` prefix.
+- The caller owns all memory. Every allocating function documents which
+  allocator it uses and who frees the result.
+- The library never calls `malloc` directly except in the default
+  allocator. Pass a custom `spdxc_allocator` to route allocations
+  elsewhere (stack arena, pool, counting allocator for tests).
+- A `NULL` allocator argument means the heap default everywhere an
+  allocator is accepted.
+- Strings passed to the library are NUL-terminated. Input is read as
+  bytes; the parser does not interpret UTF-8.
+
+## Version
+
+```c
+#define SPDXC_VERSION_MAJOR 0
+#define SPDXC_VERSION_MINOR 1
+#define SPDXC_VERSION_PATCH 0
+#define SPDXC_VERSION_STRING "0.1.0"
+const char *spdxc_license_list_version(void);
+```
+
+`spdxc_license_list_version()` returns the version of the SPDX License
+List the generated tables were built from, e.g. `"3.29.0"`.
+
+## Allocator
+
+```c
+typedef struct spdxc_allocator {
+    void *(*alloc)(size_t size, void *ctx);
+    void *(*realloc)(void *ptr, size_t size, void *ctx);
+    void (*free)(void *ptr, void *ctx);
+    void *ctx;
+} spdxc_allocator;
+```
+
+A non-NULL allocator must provide all three function pointers; a NULL
+function pointer is an invalid allocator (`SPDXC_ERR_INVALID` from
+`spdxc_parse`, `NULL` from `spdxc_expr_to_string`). The library copies
+the allocator struct; the context must stay alive as long as any
+expression allocated with it is alive.
+
+## Errors
+
+```c
+typedef enum spdxc_error {
+    SPDXC_OK = 0,
+    SPDXC_ERR_SYNTAX = -1,
+    SPDXC_ERR_UNKNOWN_LICENSE = -2,
+    SPDXC_ERR_UNKNOWN_EXCEPTION = -3,
+    SPDXC_ERR_EMPTY = -4,
+    SPDXC_ERR_NOSPACE = -5,
+    SPDXC_ERR_INVALID = -6
+} spdxc_error;
+
+const char *spdxc_strerror(spdxc_error err);
+```
+
+`spdxc_strerror()` returns a one-line message for a code; it never
+returns NULL.
+
+```c
+typedef struct spdxc_parse_error {
+    spdxc_error code;
+    size_t offset;
+    char message[160];
+} spdxc_parse_error;
+```
+
+Parse failures fill this struct (when non-NULL): the error code, the byte
+offset of the offending token, and a short message. Long ids in messages
+are truncated to 32 characters with `...` appended.
+
+## Parsing
+
+```c
+spdxc_error spdxc_parse(const char *input, const spdxc_allocator *alloc,
+                        spdxc_expr **out, spdxc_parse_error *err);
+void spdxc_expr_free(spdxc_expr *expr);
+```
+
+`spdxc_parse()` parses an SPDX license expression (SPDX specification
+Annex D, v2.3.1) into an opaque `spdxc_expr`. On success it returns
+`SPDXC_OK` and sets `*out` to a new expression owned by the caller; free
+it with `spdxc_expr_free()` (NULL is a no-op). On failure it returns the
+error code, sets `*out` to NULL, and fills `err` when `err` is non-NULL.
+
+### Grammar
+
+Precedence, tightest first: `+` suffix, `WITH`, `AND`, `OR`. Parentheses
+override precedence.
+
+```
+expression  := or-expr
+or-expr     := and-expr ("OR" and-expr)*
+and-expr    := with-expr ("AND" with-expr)*
+with-expr   := simple-expr ["WITH" exception-id]
+simple-expr := license-id ["+"] | license-ref | "(" expression ")"
+license-ref := ["DocumentRef-" idstring ":"] "LicenseRef-" idstring
+idstring    := 1*(ALPHA / DIGIT / "-" / ".")
+```
+
+### Lexical rules
+
+- Operators `AND`, `OR`, `WITH` are case-sensitive and must be uppercase.
+  Lowercase `and` is not an operator and is a syntax error.
+- License ids and exception ids are matched case-insensitively and stored
+  in canonical case (`mit` parses as `MIT`).
+- `LicenseRef-` and `DocumentRef-` prefixes are matched
+  case-insensitively; the idstring after them is preserved as written.
+- No whitespace may appear between a license id and a following `+`.
+  `MIT +` is a syntax error; `MIT+` is valid.
+- Whitespace (space, tab, carriage return, line feed) separates tokens.
+  An empty or whitespace-only input is `SPDXC_ERR_EMPTY`.
+- Any byte that cannot start a token (for example `!`, `_`, or a
+  non-ASCII byte) is a syntax error at that byte offset.
+- Parentheses nest to a maximum depth of 64; deeper input is a syntax
+  error at the 65th opening parenthesis.
+
+### WITH
+
+The left operand of `WITH` is a simple expression: a license id with
+optional `+`, a LicenseRef, or a parenthesised expression. This is a
+deliberate deviation from a strict reading of the spec ABNF (which only
+allows a simple-expression there): parentheses are grouping, and the de
+facto reference parsers accept the parenthesised form. `A WITH exc WITH
+exc2` is a syntax error.
+
+### Diagnostics (warnings)
+
+Deprecated license ids, deprecated exception ids, and the `+` suffix are
+warnings, not errors: parsing succeeds and the warnings are available on
+the parsed expression.
+
+```c
+typedef enum spdxc_diag_kind {
+    SPDXC_DIAG_DEPRECATED_LICENSE,
+    SPDXC_DIAG_DEPRECATED_EXCEPTION,
+    SPDXC_DIAG_DEPRECATED_PLUS
+} spdxc_diag_kind;
+
+typedef struct spdxc_diag {
+    spdxc_diag_kind kind;
+    size_t offset;
+    char message[160];
+} spdxc_diag;
+
+size_t spdxc_expr_diag_count(const spdxc_expr *expr);
+const spdxc_diag *spdxc_expr_diag(const spdxc_expr *expr, size_t index);
+```
+
+Diagnostics are in source order. `spdxc_expr_diag()` returns NULL for an
+out-of-range index.
+
+## Expression tree
+
+The tree is opaque. Nodes are borrowed from the expression and are valid
+until the expression is freed.
+
+```c
+typedef enum spdxc_node_kind {
+    SPDXC_NODE_LICENSE,
+    SPDXC_NODE_LICENSEREF,
+    SPDXC_NODE_WITH,
+    SPDXC_NODE_AND,
+    SPDXC_NODE_OR
+} spdxc_node_kind;
+
+const spdxc_node *spdxc_expr_root(const spdxc_expr *expr);
+spdxc_node_kind spdxc_node_get_kind(const spdxc_node *node);
+const spdxc_node *spdxc_node_left(const spdxc_node *node);
+const spdxc_node *spdxc_node_right(const spdxc_node *node);
+const char *spdxc_node_license_id(const spdxc_node *node);
+int spdxc_node_or_later(const spdxc_node *node);
+const char *spdxc_node_exception_id(const spdxc_node *node);
+const char *spdxc_node_doc_ref(const spdxc_node *node);
+const char *spdxc_node_ref(const spdxc_node *node);
+const char *spdxc_node_display(const spdxc_node *node);
+```
+
+- `spdxc_node_left()` returns the left child of `AND`/`OR` nodes and the
+  license side of `WITH` nodes; `spdxc_node_right()` returns the right
+  child of `AND`/`OR` nodes. Both return NULL for leaf nodes.
+- `spdxc_node_license_id()` returns the canonical license id for
+  `LICENSE` nodes, NULL otherwise. `spdxc_node_or_later()` is nonzero
+  when the deprecated `+` suffix was used.
+- `spdxc_node_exception_id()` returns the canonical exception id for
+  `WITH` nodes, NULL otherwise.
+- `spdxc_node_doc_ref()` returns the DocumentRef idstring for
+  `LICENSEREF` nodes, or NULL when there is none.
+  `spdxc_node_ref()` returns the idstring after `LicenseRef-`.
+- `spdxc_node_display()` returns the canonical display string of a leaf
+  node (`"MIT"`, `"GPL-2.0+"`, `"LicenseRef-Proprietary"`,
+  `"DocumentRef-doc:LicenseRef-X"`), or NULL for `WITH`/`AND`/`OR` nodes.
+- Accessors return NULL (or 0) for a NULL node, except
+  `spdxc_node_get_kind(NULL)`, which returns `SPDXC_NODE_LICENSE`.
+
+### Canonical serialisation
+
+```c
+char *spdxc_expr_to_string(const spdxc_expr *expr,
+                           const spdxc_allocator *alloc);
+```
+
+Renders the expression in canonical form: canonical ids, minimal
+parentheses (AND binds tighter than OR, WITH tightest), `+` preserved.
+Returns a NUL-terminated string allocated with `alloc` (NULL for the heap
+default); free it with the allocator's `free` (`free()` for the default).
+Returns NULL on allocation failure or a NULL expression.
+
+## License tables
+
+The tables are generated from the official SPDX License List by
+`tools/gen_tables.py` (authoring time only) and compiled into the
+library, so the library works offline with no dependencies.
+
+```c
+int spdxc_is_license(const char *id);
+int spdxc_is_deprecated_license(const char *id);
+int spdxc_is_exception(const char *id);
+int spdxc_is_deprecated_exception(const char *id);
+size_t spdxc_license_count(void);
+const char *spdxc_license_id_at(size_t index);
+size_t spdxc_exception_count(void);
+const char *spdxc_exception_id_at(size_t index);
+```
+
+Ids are matched case-insensitively. The query functions return 1 for yes
+and 0 for no (including NULL input). The `*_id_at()` functions return
+NULL for an out-of-range index; ids are in canonical case, sorted
+case-insensitively.
+
+## Policy evaluation
+
+```c
+typedef struct spdxc_policy {
+    const char *const *allow;
+    const char *const *deny;
+    int allow_licenseref;
+} spdxc_policy;
+
+int spdxc_policy_eval(const spdxc_expr *expr, const spdxc_policy *policy);
+size_t spdxc_policy_violating_licenses(const spdxc_expr *expr,
+                                       const spdxc_policy *policy,
+                                       const char **out, size_t cap);
+```
+
+`allow` and `deny` are NULL-terminated lists of license ids, matched
+case-insensitively against canonical ids. Either may be NULL: `allow ==
+NULL` means "allow all" (only deny applies); `deny == NULL` means "deny
+none". `allow_licenseref` nonzero means LicenseRef nodes satisfy the
+policy; zero (the default) means they do not.
+
+Semantics:
+
+- `LICENSE` node: satisfies when its id is on the allowlist (or there is
+  no allowlist) and not on the denylist. A `+` (or-later) node is
+  evaluated on its base id; the "or later" versions are not separately
+  checked.
+- `LICENSEREF` node: satisfies only when `allow_licenseref` is nonzero.
+  The allowlist/denylist do not apply to LicenseRef nodes.
+- `WITH` node: satisfies exactly when its license side satisfies. The
+  exception itself does not affect the verdict; it only had to be a known
+  exception at parse time.
+- `AND` node: both sides must satisfy. `OR` node: at least one side must
+  satisfy.
+
+`spdxc_policy_eval()` returns 1 when the expression satisfies the policy
+and 0 when it does not. A NULL expression returns 0; a NULL policy is
+treated as "allow all", including LicenseRef nodes.
+
+`spdxc_policy_violating_licenses()` collects the distinct license ids
+(and LicenseRef display strings) in the expression that do not satisfy
+the policy, in first-seen order. `out` is filled with borrowed pointers
+(valid until the expression is freed); `cap` is the capacity of `out`.
+It returns the total number of violating ids, which may exceed `cap`
+(call with `out == NULL` and `cap == 0` to count). It returns 0 when the
+expression satisfies the policy, and `(size_t)-1` on allocation failure.
