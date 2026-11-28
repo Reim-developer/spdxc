@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(spdxc VERSION 0.4.0 LANGUAGES C CXX)
+project(spdxc VERSION 1.0.0 LANGUAGES C CXX)
 
 add_library(spdxc src/alloc.c src/error.c src/expr.c src/parse.c
     src/policy.c src/simplify.c src/metadata.c src/table_lookup.c

@@ -1,6 +1,6 @@
 # spdxc API reference
 
-This document describes the public API of spdxc 0.4.0. All public
+This document describes the public API of spdxc 1.0.0. All public
 declarations live under `include/spdxc/`; `include/spdxc.h` includes them
 all. The library is C99, dependency-free, and holds no mutable global
 state.
@@ -21,10 +21,10 @@ state.
 ## Version
 
 ```c
-#define SPDXC_VERSION_MAJOR 0
-#define SPDXC_VERSION_MINOR 4
+#define SPDXC_VERSION_MAJOR 1
+#define SPDXC_VERSION_MINOR 0
 #define SPDXC_VERSION_PATCH 0
-#define SPDXC_VERSION_STRING "0.4.0"
+#define SPDXC_VERSION_STRING "1.0.0"
 const char *spdxc_license_list_version(void);
 ```
 

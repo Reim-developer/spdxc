@@ -2,10 +2,10 @@
 #ifndef SPDXC_VERSION_H
 #define SPDXC_VERSION_H
 
-#define SPDXC_VERSION_MAJOR 0
-#define SPDXC_VERSION_MINOR 4
+#define SPDXC_VERSION_MAJOR 1
+#define SPDXC_VERSION_MINOR 0
 #define SPDXC_VERSION_PATCH 0
-#define SPDXC_VERSION_STRING "0.4.0"
+#define SPDXC_VERSION_STRING "1.0.0"
 
 #ifdef __cplusplus
 extern "C" {
