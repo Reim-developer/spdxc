@@ -564,6 +564,11 @@ spdxc_error spdxc_parse(const char *input, const spdxc_allocator *alloc,
                           "unexpected trailing input");
     }
     if (p.failed) {
+        /* The root is only attached to expr on success, so a failure
+         * after a complete parse (trailing input) must free it here;
+         * on a mid-parse failure root is NULL and the free is a
+         * no-op. */
+        spdxc_node_free(&p.alloc, root);
         spdxc_expr_free(expr);
         return p.err_code;
     }
