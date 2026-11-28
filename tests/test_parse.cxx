@@ -315,6 +315,53 @@ TEST(ParseTest, CountingAllocatorNoLeak) {
     EXPECT_EQ(ctx.allocs, ctx.frees);
 }
 
+/* A failed parse must free the root it built: the trailing-input
+ * failure happens after a complete parse, so the root is only
+ * attached to the expression on success. */
+TEST(ParseTest, FailedParseFreesTheRoot) {
+    static const char *inputs[] = {
+        "MIT O",
+        "MIT AN0 AND BSD-3-Clause AND 0D Apache-2.0 AND BSD-3-Clause AND 0BSD",
+    };
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(inputs[0]); i++) {
+        CountingCtx ctx;
+        ctx.allocs = 0;
+        ctx.frees = 0;
+        ctx.fail_after = static_cast<size_t>(-1);
+        spdxc_allocator alloc;
+        alloc.alloc = CountingAlloc;
+        alloc.realloc = CountingRealloc;
+        alloc.free = CountingFree;
+        alloc.ctx = &ctx;
+        spdxc_expr *expr = NULL;
+        spdxc_parse_error err;
+        EXPECT_EQ(spdxc_parse(inputs[i], &alloc, &expr, &err),
+                  SPDXC_ERR_SYNTAX)
+            << "input: " << inputs[i];
+        EXPECT_EQ(expr, nullptr) << "input: " << inputs[i];
+        EXPECT_GT(ctx.allocs, 0u) << "input: " << inputs[i];
+        EXPECT_EQ(ctx.allocs, ctx.frees) << "input: " << inputs[i];
+    }
+    /* Control: a successful parse freed normally is balanced too. */
+    {
+        CountingCtx ctx;
+        ctx.allocs = 0;
+        ctx.frees = 0;
+        ctx.fail_after = static_cast<size_t>(-1);
+        spdxc_allocator alloc;
+        alloc.alloc = CountingAlloc;
+        alloc.realloc = CountingRealloc;
+        alloc.free = CountingFree;
+        alloc.ctx = &ctx;
+        spdxc_expr *expr = NULL;
+        spdxc_parse_error err;
+        EXPECT_EQ(spdxc_parse("MIT", &alloc, &expr, &err), SPDXC_OK);
+        ASSERT_NE(expr, nullptr);
+        spdxc_expr_free(expr);
+        EXPECT_EQ(ctx.allocs, ctx.frees);
+    }
+}
+
 TEST(ParseTest, FailingAllocatorReportsNospace) {
     CountingCtx ctx;
     ctx.allocs = 0;
