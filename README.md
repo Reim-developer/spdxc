@@ -24,5 +24,6 @@ cmake --build build
 - Boolean simplification and equivalence: minimal DNF, canonical form comparison
 - Generated license/exception tables from the official SPDX License List
 - Pluggable allocator, caller-owned memory, no dependencies
+- Fuzzed with libFuzzer (parse + simplify targets); see [docs/fuzzing.md](docs/fuzzing.md)
 
 See [docs/api.md](docs/api.md) for the API reference.

@@ -1,0 +1,1 @@
+LicenseRef-X OR (LicenseRef-X AND MIT)

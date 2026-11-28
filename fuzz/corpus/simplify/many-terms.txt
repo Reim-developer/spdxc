@@ -1,0 +1,1 @@
+MIT OR Apache-2.0 OR BSD-3-Clause OR 0BSD OR MPL-2.0

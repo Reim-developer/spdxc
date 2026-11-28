@@ -77,4 +77,53 @@ if(SPDXC_BUILD_TESTS)
 
     include(GoogleTest)
     gtest_discover_tests(spdxc_tests)
+
+    # Corpus replay: the same seeds the libFuzzer targets use, run as an
+    # ordinary test on every platform. The file list is enumerated at
+    # configure time and passed as arguments, so the runner needs no
+    # directory listing (plain ISO C99, MSVC-safe).
+    add_executable(spdxc_corpus_replay fuzz/corpus_replay.c)
+    target_link_libraries(spdxc_corpus_replay PRIVATE spdxc)
+    if(MSVC)
+        target_compile_options(spdxc_corpus_replay PRIVATE /W4 /WX)
+    else()
+        target_compile_options(spdxc_corpus_replay PRIVATE -Wall -Wextra -Werror)
+    endif()
+    if(MSVC)
+        target_compile_definitions(spdxc_corpus_replay PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+
+    file(GLOB PARSE_CORPUS_FILES LIST_DIRECTORIES false
+        "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/*")
+    file(GLOB SIMPLIFY_CORPUS_FILES LIST_DIRECTORIES false
+        "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/simplify/*")
+    add_test(NAME corpus_replay_parse
+        COMMAND spdxc_corpus_replay parse ${PARSE_CORPUS_FILES})
+    add_test(NAME corpus_replay_simplify
+        COMMAND spdxc_corpus_replay simplify ${SIMPLIFY_CORPUS_FILES})
+endif()
+
+option(SPDXC_FUZZING "Build libFuzzer targets (clang with libFuzzer only)" OFF)
+
+if(SPDXC_FUZZING)
+    # Apple Clang ships no libFuzzer, MSVC has none, and GCC has none:
+    # a live fuzzer is only practical on Linux CI with clang.
+    if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        message(FATAL_ERROR "SPDXC_FUZZING requires clang with libFuzzer")
+    endif()
+
+    # Instrument the library itself: the fuzzer needs ASan and coverage
+    # instrumentation of the code under test, and every consumer of the
+    # static library links the ASan runtime (without the fuzzer main,
+    # so tests and examples still link when built in fuzzing mode).
+    target_compile_options(spdxc PRIVATE -fsanitize=fuzzer,address)
+    target_link_options(spdxc INTERFACE -fsanitize=address)
+
+    foreach(target IN ITEMS fuzz_parse fuzz_simplify)
+        add_executable(${target} fuzz/${target}.c)
+        target_link_libraries(${target} PRIVATE spdxc)
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror
+            -fsanitize=fuzzer,address)
+        target_link_options(${target} PRIVATE -fsanitize=fuzzer,address)
+    endforeach()
 endif()
