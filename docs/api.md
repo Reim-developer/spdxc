@@ -1,6 +1,6 @@
 # spdxc API reference
 
-This document describes the public API of spdxc 0.3.0. All public
+This document describes the public API of spdxc 0.4.0. All public
 declarations live under `include/spdxc/`; `include/spdxc.h` includes them
 all. The library is C99, dependency-free, and holds no mutable global
 state.
@@ -22,9 +22,9 @@ state.
 
 ```c
 #define SPDXC_VERSION_MAJOR 0
-#define SPDXC_VERSION_MINOR 3
+#define SPDXC_VERSION_MINOR 4
 #define SPDXC_VERSION_PATCH 0
-#define SPDXC_VERSION_STRING "0.3.0"
+#define SPDXC_VERSION_STRING "0.4.0"
 const char *spdxc_license_list_version(void);
 ```
 
@@ -424,3 +424,148 @@ expressions are tiny, and the parser already caps nesting depth at 64.
 There is no size cap in v0.2.0 beyond allocation failure, which returns
 NULL from `spdxc_expr_simplify` (and 0 from
 `spdxc_expr_equivalent`).
+
+## Easy layer
+
+`include/spdxc/easy.h` (included by `include/spdxc.h`) is an opt-in
+layer on top of the core API. It only shortens spelling: it never
+changes ownership or evaluation semantics, and it never hides an
+allocation from the caller. The core API is untouched; use it directly
+when the easy layer does not expose what is needed (diagnostics,
+canonical serialisation, tree access, simplification).
+
+The layer holds three guarantees:
+
+- **Cross-platform**: C99 + standard library only. No compiler
+  extensions (no cleanup attribute, no statement expressions, no
+  `typeof`, no `_Generic`, no VLAs), so it compiles unchanged under
+  GCC, Clang, and MSVC.
+- **Not hacky**: no macro hides control flow except `SPDXC_TRY`
+  (below), no scope tricks, no keyword redefinition, no shadowing of
+  standard library names. Every macro is hygienic: a
+  `do { ... } while (0)` wrapper, parenthesised arguments, and each
+  argument evaluated at most once.
+- **Less verbose**: the common path — parse, evaluate against a
+  policy, free — goes from about ten lines to two or three, with no
+  hidden ownership. The returned verdict owns no heap memory and
+  needs no free call.
+
+### One-shot evaluation
+
+```c
+spdxc_verdict spdxc_eval(const char *input, const spdxc_policy *policy,
+                         const spdxc_allocator *alloc);
+```
+
+Parses `input`, evaluates it against `policy`, frees the expression,
+and returns the verdict. A `NULL` policy means "allow all", as in
+`spdxc_policy_eval()`. `alloc` may be `NULL` for the heap default. A
+`NULL` input returns a verdict with error `SPDXC_ERR_INVALID`.
+Evaluation semantics are exactly those of the core API (AND = all
+sides, OR = at least one, WITH decided by the license side, `+` on
+the base id, FSF-UNKNOWN never matches `allow_fsf`); diagnostics
+(deprecation warnings) are not reported — use `spdxc_parse()`
+directly when they are needed.
+
+One value carries the whole outcome, so the three cases are
+unambiguous:
+
+| case | `ok` | `error` | `first_violation` |
+| ---- | ---- | ------- | ----------------- |
+| success | 1 | `SPDXC_OK` | `""` |
+| policy violation | 0 | `SPDXC_OK` | first violating license id, first-seen order |
+| parse failure | 0 | the parse error code | `""` (with `offset` and `message` set) |
+
+`first_violation` is copied into a fixed buffer; a very long id (a
+long `DocumentRef-...:LicenseRef-...` string) is truncated, like the
+diagnostic messages elsewhere in this library. When the expression
+violates the policy but the violating id could not be collected
+(allocation failure while collecting), `first_violation` is empty;
+the violation itself is still reported (`ok == 0`,
+`error == SPDXC_OK`).
+
+Before (core API) and after (easy layer) for the same check:
+
+```c
+/* Core API: parse, check the error, evaluate, free. */
+spdxc_expr *expr = NULL;
+spdxc_parse_error err;
+if (spdxc_parse("MIT OR Apache-2.0", NULL, &expr, &err) != SPDXC_OK)
+    return 1; /* err.message, err.offset */
+spdxc_policy policy = { .allow_osi = 1 };
+int ok = spdxc_policy_eval(expr, &policy);
+spdxc_expr_free(expr);
+
+/* Easy layer: the same check, with the first violation included. */
+spdxc_verdict v = spdxc_eval("MIT OR Apache-2.0",
+                              spdxc_policy_osi_only(), NULL);
+int ok = v.ok; /* v.first_violation names the violator on failure */
+```
+
+### Policy presets
+
+```c
+const spdxc_policy *spdxc_policy_osi_only(void);
+const spdxc_policy *spdxc_policy_fsf_libre_only(void);
+const spdxc_policy *spdxc_policy_osi_and_fsf_libre(void);
+```
+
+Ready-made policies for the common cases. Each returns a pointer to
+a static constant policy; never modify it. To tweak a preset, copy it
+into a local struct first:
+
+```c
+spdxc_policy policy = *spdxc_policy_osi_only();
+policy.allow_licenseref = 1;
+```
+
+The presets carry no allow/deny lists (`allow == NULL`,
+`deny == NULL`); they restrict only through the property
+predicates, which AND with the (absent) allowlist exactly as in the
+core policy semantics. `spdxc_policy_osi_and_fsf_libre()` requires
+both: a license must be OSI-approved AND FSF-libre, so `0BSD`
+(OSI-approved, FSF-unevaluated) fails it.
+
+### SPDXC_TRY
+
+```c
+#define SPDXC_TRY(call) /* ... */
+```
+
+Error plumbing for user code. Evaluates `call`, which must be an
+expression of type `spdxc_error`, and when the result is not
+`SPDXC_OK`, returns it from the enclosing function.
+
+WARNING — control flow: this is the one macro in this layer that
+returns from the caller's function. The enclosing function MUST
+return `spdxc_error` (or an integer type). Do not use it in a `void`
+function, in a function returning a pointer, or inside an
+expression. `call` is evaluated exactly once. Typical use:
+
+```c
+spdxc_error load(spdxc_expr **out) {
+    SPDXC_TRY(spdxc_parse("MIT OR Apache-2.0", NULL, out, NULL));
+    /* ... use *out ... */
+    return SPDXC_OK;
+}
+```
+
+### SPDXC_ID_LIST
+
+```c
+#define SPDXC_ID_LIST(name, ...) /* ... */
+```
+
+Declares a `NULL`-terminated list of license ids for the
+allow/deny fields of `spdxc_policy`. Expands to a plain static
+array declaration — no allocation, no hidden state, no control
+flow:
+
+```c
+SPDXC_ID_LIST(allow, "MIT", "Apache-2.0");
+spdxc_policy policy = { .allow = allow };
+```
+
+At least one id is required. The list has static storage duration,
+so it may be declared inside a function and used for as long as the
+policy needs it.

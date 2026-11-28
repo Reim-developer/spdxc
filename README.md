@@ -24,6 +24,7 @@ cmake --build build
 - License metadata and policy by property: canonical name, OSI approval, tri-state FSF libre status, deprecation; allow/deny OSI-approved and FSF-libre licenses
 - Boolean simplification and equivalence: minimal DNF, canonical form comparison
 - Generated license/exception tables from the official SPDX License List
+- Ergonomics layer (`spdxc/easy.h`): one-shot evaluation, policy presets, `SPDXC_TRY` — cross-platform C99, no hidden ownership
 - Pluggable allocator, caller-owned memory, no dependencies
 - Fuzzed with libFuzzer (parse + simplify targets); see [docs/fuzzing.md](docs/fuzzing.md)
 
