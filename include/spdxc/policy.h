@@ -16,7 +16,11 @@ extern "C" {
  * Semantics (see docs/api.md for the full rules):
  * - LICENSE node: satisfies when its id is on the allowlist (or there is
  *   no allowlist) and not on the denylist. A "+" (or-later) node is
- *   evaluated on its base id.
+ *   evaluated on its base id. The property predicates further restrict
+ *   the allow side (allow_osi: must be OSI-approved; allow_fsf: must be
+ *   FSF-libre — FSF-UNKNOWN does not match) and the deny side
+ *   (deny_osi: OSI-approved nodes fail; deny_fsf: FSF-libre nodes
+ *   fail). LicenseRef nodes are unaffected by the property predicates.
  * - LICENSEREF node: satisfies only when policy->allow_licenseref is
  *   nonzero.
  * - WITH node: satisfies exactly when its license side satisfies; the

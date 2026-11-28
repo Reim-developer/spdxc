@@ -82,11 +82,23 @@ typedef struct spdxc_parse_error {
  * NULL. allow == NULL means "allow all" (only deny applies);
  * deny == NULL means "deny none". allow_licenseref nonzero means
  * LicenseRef nodes satisfy the policy; zero (the default) means they do
- * not. See docs/api.md for the exact AND/OR/WITH semantics. */
+ * not. The property predicates apply to LICENSE nodes only (LicenseRef
+ * nodes carry no metadata): allow_osi nonzero means a node must be
+ * OSI-approved to satisfy the allow side, allow_fsf nonzero means it
+ * must be FSF-libre (FSF-UNKNOWN does NOT match), deny_osi nonzero
+ * means OSI-approved nodes are denied, deny_fsf nonzero means
+ * FSF-libre nodes are denied. The allow-side predicates AND with the
+ * allowlist (all must hold); the deny-side predicates OR with the
+ * denylist (any match denies); deny wins over allow. See docs/api.md
+ * for the exact AND/OR/WITH semantics. */
 typedef struct spdxc_policy {
     const char *const *allow;
     const char *const *deny;
     int allow_licenseref;
+    int allow_osi;
+    int allow_fsf;
+    int deny_osi;
+    int deny_fsf;
 } spdxc_policy;
 
 #ifdef __cplusplus

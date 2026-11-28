@@ -16,6 +16,9 @@ struct PolicyBuilder {
     spdxc_policy built;
 
     const spdxc_policy *Build() {
+        /* Zero every field first: the struct grew property predicates
+         * in v0.3.0, and a partially-initialized policy is garbage. */
+        built = spdxc_policy{};
         built.allow = allow.empty() ? NULL : allow.data();
         built.deny = deny.empty() ? NULL : deny.data();
         built.allow_licenseref = allow_licenseref;
@@ -72,7 +75,7 @@ TEST(PolicyTest, SingleLicenseAllowDeny) {
     /* No policy at all: allow all. */
     EXPECT_EQ(Eval("MIT", NULL), 1);
     /* Empty allowlist (present but empty) allows nothing. */
-    spdxc_policy empty_allow;
+    spdxc_policy empty_allow{};
     const char *empty_list[] = { NULL };
     empty_allow.allow = empty_list;
     empty_allow.deny = NULL;

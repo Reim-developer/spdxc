@@ -7,6 +7,7 @@
 #include "spdxc/error.h"
 #include "spdxc/parse.h"
 #include "spdxc/policy.h"
+#include "spdxc/metadata.h"
 #include "spdxc/simplify.h"
 
 #endif /* SPDXC_H */

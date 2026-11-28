@@ -5,7 +5,15 @@
 
 #include <string.h>
 
-static const spdxc_policy spdxc_policy_allow_all = { NULL, NULL, 1 };
+static const spdxc_policy spdxc_policy_allow_all = {
+    .allow = NULL,
+    .deny = NULL,
+    .allow_licenseref = 1,
+    .allow_osi = 0,
+    .allow_fsf = 0,
+    .deny_osi = 0,
+    .deny_fsf = 0
+};
 
 static int spdxc_list_contains(const char *const *list, const char *id) {
     size_t i;
@@ -24,12 +32,36 @@ static int spdxc_leaf_satisfies(const struct spdxc_node *node,
                                 const spdxc_policy *policy) {
     if (node->kind == SPDXC_NODE_LICENSE) {
         const char *id = node->license_id;
+        const spdxc_table_entry *e;
         if (policy->allow != NULL &&
             !spdxc_list_contains(policy->allow, id)) {
             return 0;
         }
         if (policy->deny != NULL &&
             spdxc_list_contains(policy->deny, id)) {
+            return 0;
+        }
+        /* Property predicates (allow side ANDs with the allowlist, deny
+         * side ORs with the denylist). The id comes from a parsed node,
+         * so it is always in the table; a missing entry is treated as
+         * not OSI-approved and FSF-unknown, which can only fail a
+         * property rule, never pass one. */
+        e = spdxc_table_find_license(id);
+        if (policy->allow_osi &&
+            (e == NULL ||
+             (e->flags & SPDXC_TABLE_OSI_APPROVED) == 0)) {
+            return 0;
+        }
+        if (policy->allow_fsf &&
+            (e == NULL || e->fsf != SPDXC_FSF_LIBRE)) {
+            return 0;
+        }
+        if (policy->deny_osi && e != NULL &&
+            (e->flags & SPDXC_TABLE_OSI_APPROVED) != 0) {
+            return 0;
+        }
+        if (policy->deny_fsf && e != NULL &&
+            e->fsf == SPDXC_FSF_LIBRE) {
             return 0;
         }
         return 1;

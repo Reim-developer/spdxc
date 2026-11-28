@@ -4,7 +4,13 @@
 Reads tools/data/licenses.json and tools/data/exceptions.json (public data
 fetched once from https://spdx.org/licenses/licenses.json and
 https://spdx.org/licenses/exceptions.json) and emits src/tables.c: sorted
-tables of license IDs and exception IDs with a deprecated flag.
+tables of license IDs and exception IDs with name, deprecated flag,
+OSI-approved flag, and FSF-libre status.
+
+FSF-libre status is TRI-STATE: the SPDX data carries "isFsfLibre" on only
+147 of the 740 licenses (127 true, 20 false). A missing field means FSF
+has not evaluated the license, NOT that it is not libre, so the generator
+emits SPDXC_FSF_UNKNOWN for it. A bool here would lie.
 
 This script runs at AUTHORING TIME ONLY. It is never run at build time and
 never run by the library. To regenerate after a License List update:
@@ -19,24 +25,66 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
+# FSF status values, mirroring the spdxc_fsf_status enum in
+# include/spdxc/metadata.h. Do not renumber without updating the header.
+FSF_LIBRE = "SPDXC_FSF_LIBRE"
+FSF_NOT_LIBRE = "SPDXC_FSF_NOT_LIBRE"
+FSF_UNKNOWN = "SPDXC_FSF_UNKNOWN"
+
 
 def load(name):
     with open(os.path.join(ROOT, "tools", "data", name), encoding="utf-8") as f:
         return json.load(f)
 
 
+def c_escape(s):
+    """Escape a string as a C string literal body (ASCII only).
+
+    The SPDX names contain double quotes (BSD-3-Clause) and non-ASCII
+    characters (LiLiQ names). Quotes and backslashes are backslash-escaped;
+    every byte >= 0x80 is emitted as a 3-digit octal escape so the
+    generated file stays pure ASCII and reproduces byte-identically on
+    any platform.
+    """
+    out = []
+    for b in s.encode("utf-8"):
+        if b == 0x22:  # "
+            out.append('\\"')
+        elif b == 0x5C:  # backslash
+            out.append("\\\\")
+        elif 0x20 <= b < 0x7F:
+            out.append(chr(b))
+        elif b == 0x0A:
+            out.append("\\n")
+        elif b == 0x09:
+            out.append("\\t")
+        else:
+            out.append("\\%03o" % b)
+    return "".join(out)
+
+
+def fsf_status(entry):
+    if "isFsfLibre" not in entry:
+        return FSF_UNKNOWN
+    return FSF_LIBRE if entry["isFsfLibre"] else FSF_NOT_LIBRE
+
+
 def main():
     lic_data = load("licenses.json")
     exc_data = load("exceptions.json")
     version = lic_data["licenseListVersion"]
-    licenses = [(e["licenseId"], bool(e.get("isDeprecatedLicenseId")))
+    licenses = [(e["licenseId"], e["name"],
+                 bool(e.get("isDeprecatedLicenseId")),
+                 bool(e.get("isOsiApproved")), fsf_status(e))
                 for e in lic_data["licenses"]]
-    exceptions = [(e["licenseExceptionId"], bool(e.get("isDeprecatedLicenseId")))
+    exceptions = [(e["licenseExceptionId"], e["name"],
+                   bool(e.get("isDeprecatedLicenseId")))
                   for e in exc_data["exceptions"]]
 
     def check(entries, kind):
         seen = set()
-        for ident, _ in entries:
+        for entry in entries:
+            ident = entry[0]
             assert ident, "empty %s id" % kind
             assert all(ord(c) < 128 for c in ident), \
                 "non-ASCII %s id: %r" % (kind, ident)
@@ -49,12 +97,29 @@ def main():
                 "%s id starts with LicenseRef-: %r" % (kind, ident)
             assert not low.startswith("documentref-"), \
                 "%s id starts with DocumentRef-: %r" % (kind, ident)
+            assert entry[1], "empty %s name: %r" % (kind, ident)
 
     check(licenses, "license")
     check(exceptions, "exception")
 
     licenses.sort(key=lambda e: e[0].lower())
     exceptions.sort(key=lambda e: e[0].lower())
+
+    lic_dep = sum(1 for _, _, d, _, _ in licenses if d)
+    lic_osi = sum(1 for _, _, _, o, _ in licenses if o)
+    lic_fsf_libre = sum(1 for _, _, _, _, f in licenses
+                        if f == FSF_LIBRE)
+    lic_fsf_unknown = sum(1 for _, _, _, _, f in licenses
+                          if f == FSF_UNKNOWN)
+    exc_dep = sum(1 for _, _, d in exceptions if d)
+
+    def flag_expr(dep, osi):
+        parts = []
+        if dep:
+            parts.append("SPDXC_TABLE_DEPRECATED")
+        if osi:
+            parts.append("SPDXC_TABLE_OSI_APPROVED")
+        return " | ".join(parts) if parts else "0"
 
     out = []
     out.append("/*")
@@ -64,10 +129,12 @@ def main():
     out.append(" * DO NOT EDIT BY HAND. Regenerate with:")
     out.append(" *     python3 tools/gen_tables.py")
     out.append(" *")
-    out.append(" * License count: %d (%d deprecated)." %
-               (len(licenses), sum(1 for _, d in licenses if d)))
+    out.append(" * License count: %d (%d deprecated, %d OSI-approved, "
+               "%d FSF-libre, %d FSF-unevaluated)." %
+               (len(licenses), lic_dep, lic_osi, lic_fsf_libre,
+                lic_fsf_unknown))
     out.append(" * Exception count: %d (%d deprecated)." %
-               (len(exceptions), sum(1 for _, d in exceptions if d)))
+               (len(exceptions), exc_dep))
     out.append(" */")
     out.append("")
     out.append('#include "internal.h"')
@@ -75,18 +142,19 @@ def main():
     out.append("const char spdxc_license_list_version_text[] = \"%s\";" % version)
     out.append("")
     out.append("const spdxc_table_entry spdxc_license_table[] = {")
-    for ident, dep in licenses:
-        out.append('    { "%s", %s },' %
-                   (ident, "SPDXC_TABLE_DEPRECATED" if dep else "0"))
+    for ident, name, dep, osi, fsf in licenses:
+        out.append('    { "%s", "%s", %s, %s },' %
+                   (ident, c_escape(name), flag_expr(dep, osi), fsf))
     out.append("};")
     out.append("")
     out.append("const size_t spdxc_license_table_count = "
                "sizeof(spdxc_license_table) / sizeof(spdxc_license_table[0]);")
     out.append("")
     out.append("const spdxc_table_entry spdxc_exception_table[] = {")
-    for ident, dep in exceptions:
-        out.append('    { "%s", %s },' %
-                   (ident, "SPDXC_TABLE_DEPRECATED" if dep else "0"))
+    for ident, name, dep in exceptions:
+        out.append('    { "%s", "%s", %s, %s },' %
+                   (ident, c_escape(name),
+                    "SPDXC_TABLE_DEPRECATED" if dep else "0", FSF_UNKNOWN))
     out.append("};")
     out.append("")
     out.append("const size_t spdxc_exception_table_count = "
@@ -98,10 +166,10 @@ def main():
         f.write("\n".join(out))
 
     print("license list version: %s" % version)
-    print("licenses: %d (%d deprecated)" %
-          (len(licenses), sum(1 for _, d in licenses if d)))
-    print("exceptions: %d (%d deprecated)" %
-          (len(exceptions), sum(1 for _, d in exceptions if d)))
+    print("licenses: %d (%d deprecated, %d OSI-approved, %d FSF-libre, "
+          "%d FSF-unevaluated)" %
+          (len(licenses), lic_dep, lic_osi, lic_fsf_libre, lic_fsf_unknown))
+    print("exceptions: %d (%d deprecated)" % (len(exceptions), exc_dep))
     return 0
 
 
