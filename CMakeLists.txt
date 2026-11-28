@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
-project(spdxc VERSION 0.1.0 LANGUAGES C CXX)
+project(spdxc VERSION 0.2.0 LANGUAGES C CXX)
 
 add_library(spdxc src/alloc.c src/error.c src/expr.c src/parse.c
-    src/policy.c src/table_lookup.c src/tables.c)
+    src/policy.c src/simplify.c src/table_lookup.c src/tables.c)
 target_include_directories(spdxc PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
