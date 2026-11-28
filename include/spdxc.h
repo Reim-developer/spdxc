@@ -9,5 +9,6 @@
 #include "spdxc/policy.h"
 #include "spdxc/metadata.h"
 #include "spdxc/simplify.h"
+#include "spdxc/easy.h"
 
 #endif /* SPDXC_H */
