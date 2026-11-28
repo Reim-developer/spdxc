@@ -63,11 +63,3 @@ working directory), file it with the input bytes, and fix the library
 with a regression test that fails on the unfixed code — the same rule as
 every other bug in this repo. Do not delete or shrink the reproducer
 without adding its shape to the corpus.
-
-## Push note
-
-One seed, `fuzz/corpus/parse/nul-and-high-bytes`, is non-UTF-8. It
-cannot go through the `push-files` train (which reads every file as
-UTF-8); at train time it needs a browser upload under the owner's
-GitHub session, like any binary file, with the blob SHA verified via
-the tree API afterwards.
