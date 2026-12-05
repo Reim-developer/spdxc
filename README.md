@@ -4,7 +4,8 @@ spdxc is a C99 library for SPDX license expressions: parse, validate, and
 evaluate them against a license policy. License and exception tables are
 generated from the official SPDX License List (version 3.29.0).
 
-Dual-licensed under MIT and Apache-2.0.
+Dual-licensed under MIT and Apache-2.0. Attribution notices are in
+the NOTICE file.
 
 ## Quick start
 
